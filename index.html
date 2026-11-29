@@ -1,0 +1,1278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Interactive Birthday Card</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter & Playfair Display & Caveat -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Inter:wght@300;400;500;600&family=Playfair+Display:ital,wght@0,600;1,600&display=swap" rel="stylesheet">
+    
+    <!-- Three.js & OrbitControls -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    
+    <!-- MediaPipe Hands & Camera Utils -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background: radial-gradient(circle at 50% 40%, #fff6f9 0%, #eef5fc 55%, #dce8f7 100%);
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 1;
+        }
+
+        /* Glassmorphism UI Styles */
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.72);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.85);
+            box-shadow: 0 10px 30px -5px rgba(31, 41, 55, 0.08), 0 4px 12px -2px rgba(31, 41, 55, 0.04);
+        }
+
+        .glass-btn {
+            background: rgba(255, 255, 255, 0.82);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.9);
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
+            transition: all 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+
+        .glass-btn:hover {
+            background: rgba(255, 255, 255, 0.98);
+            transform: translateY(-2px);
+            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.1);
+        }
+
+        .glass-btn:active {
+            transform: translateY(0);
+        }
+
+        .glass-btn.active {
+            background: linear-gradient(135deg, #f472b6 0%, #fb7185 100%);
+            color: white;
+            border-color: transparent;
+            box-shadow: 0 6px 18px rgba(244, 114, 182, 0.35);
+        }
+
+        /* Mirrored webcam preview */
+        #webcam-canvas {
+            transform: scaleX(-1);
+        }
+
+        @keyframes pulse-ring {
+            0% { transform: scale(0.95); opacity: 0.7; }
+            70% { transform: scale(1.25); opacity: 0; }
+            100% { transform: scale(1.25); opacity: 0; }
+        }
+        .status-dot-pulse::after {
+            content: '';
+            position: absolute;
+            inset: -3px;
+            border-radius: 9999px;
+            background: inherit;
+            animation: pulse-ring 1.8s infinite;
+        }
+    </style>
+</head>
+<body class="text-slate-800 antialiased">
+
+    <!-- 3D WebGL Canvas Container -->
+    <div id="canvas-container"></div>
+
+    <!-- Top Header Overlay -->
+    <header class="fixed top-0 left-0 right-0 z-20 p-4 sm:p-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pointer-events-none">
+        <!-- Title & Instructions -->
+        <div class="glass-panel rounded-2xl px-5 py-3.5 pointer-events-auto max-w-md">
+            <div class="flex items-center gap-2.5">
+                <span class="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-gradient-to-tr from-pink-400 to-rose-300 text-white shadow-sm">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M21 11.5a8.38 8.38 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.38 8.38 0 01-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.38 8.38 0 013.8-.9h.5a8.48 8.48 0 018 8v.5z"/>
+                    </svg>
+                </span>
+                <div>
+                    <h1 class="text-base sm:text-lg font-semibold tracking-tight text-slate-800">3D Birthday Greeting Card</h1>
+                    <p class="text-xs text-slate-500">Show an open palm to open · Close hand to fold</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Status & Sound Toggle -->
+        <div class="flex items-center gap-2.5 pointer-events-auto self-end sm:self-auto">
+            <!-- Hand Gesture Badge -->
+            <div id="gesture-badge" class="glass-panel rounded-full px-4 py-2 flex items-center gap-2.5 text-xs font-medium text-slate-700">
+                <span id="status-dot" class="relative w-2.5 h-2.5 rounded-full bg-slate-400"></span>
+                <span id="gesture-text">Hand: Standby</span>
+            </div>
+
+            <!-- Music Toggle -->
+            <button id="btn-music" class="glass-btn rounded-full p-2.5 text-slate-700 flex items-center gap-2 px-4 text-xs font-medium" title="Toggle Birthday Melody">
+                <svg id="icon-sound-on" class="w-4 h-4 text-rose-500 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"/>
+                </svg>
+                <svg id="icon-sound-off" class="w-4 h-4 text-slate-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"/>
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2"/>
+                </svg>
+                <span id="music-label">Music Off</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- Webcam Hand Tracking Mini Preview (Bottom Right) -->
+    <div id="camera-widget" class="fixed bottom-20 sm:bottom-6 right-4 sm:right-6 z-20 glass-panel rounded-2xl p-2.5 w-44 sm:w-52 transition-all duration-300">
+        <div class="relative w-full aspect-[4/3] rounded-xl overflow-hidden bg-slate-900/90 flex items-center justify-center">
+            <video id="input-video" class="hidden" playsinline></video>
+            <canvas id="webcam-canvas" class="w-full h-full object-cover"></canvas>
+            
+            <!-- Placeholder when camera is off -->
+            <div id="camera-placeholder" class="absolute inset-0 flex flex-col items-center justify-center text-center p-3 text-white/80">
+                <svg class="w-7 h-7 mb-1.5 text-pink-300 opacity-90" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/>
+                </svg>
+                <span class="text-[11px] font-medium leading-tight">Camera Off</span>
+                <span class="text-[9px] text-white/60 mt-0.5">Enable for hand gestures</span>
+            </div>
+
+            <!-- Loading Spinner -->
+            <div id="camera-loading" class="hidden absolute inset-0 bg-slate-900/80 flex flex-col items-center justify-center text-white">
+                <div class="w-5 h-5 border-2 border-pink-400 border-t-transparent rounded-full animate-spin mb-1.5"></div>
+                <span class="text-[10px]">Starting AI Hand Tracking...</span>
+            </div>
+        </div>
+        <div class="mt-2 flex items-center justify-between px-1">
+            <span class="text-[11px] font-medium text-slate-600">MediaPipe Hands</span>
+            <button id="btn-toggle-cam" class="text-[11px] font-semibold text-rose-500 hover:text-rose-600 transition-colors cursor-pointer">
+                Enable
+            </button>
+        </div>
+    </div>
+
+    <!-- Bottom Control Bar -->
+    <div class="fixed bottom-4 sm:bottom-6 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2 w-max max-w-[95vw]">
+        <div class="glass-panel rounded-full p-1.5 flex items-center gap-1.5 sm:gap-2">
+            <button id="btn-toggle-card" class="glass-btn active rounded-full px-5 py-2.5 text-xs sm:text-sm font-medium flex items-center gap-2 cursor-pointer">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M3 19v-8.93a2 2 0 01.89-1.664l7-4.666a2 2 0 012.22 0l7 4.666A2 2 0 0121 10.07V19M3 19a2 2 0 002 2h14a2 2 0 002-2M3 19l6.75-4.5M21 19l-6.75-4.5M3 10l6.75 4.5M21 10l-6.75 4.5m0 0l-1.14.76a2 2 0 01-2.22 0l-1.14-.76"/>
+                </svg>
+                <span id="btn-card-label">Open Card</span>
+            </button>
+
+            <button id="btn-burst-hearts" class="glass-btn rounded-full px-4 py-2.5 text-xs sm:text-sm font-medium text-slate-700 flex items-center gap-1.5 cursor-pointer" title="Celebrate with Hearts & Confetti">
+                <span>Celebrate</span>
+                <span class="text-rose-500">♥</span>
+            </button>
+
+            <button id="btn-select-photos" class="glass-btn rounded-full px-4 py-2.5 text-xs sm:text-sm font-medium text-slate-700 flex items-center gap-1.5 cursor-pointer" title="Load Your Original Cover & Inside Photos">
+                <svg class="w-4 h-4 text-slate-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/>
+                </svg>
+                <span>Load Photos</span>
+            </button>
+
+            <button id="btn-reset-view" class="glass-btn rounded-full p-2.5 text-slate-600 cursor-pointer" title="Reset Camera Angle">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+                </svg>
+            </button>
+        </div>
+        <p class="text-[11px] text-slate-500/90 font-medium tracking-wide hidden sm:block">
+            Drag to rotate · Scroll to zoom · Drop or select your original photos anytime
+        </p>
+    </div>
+
+    <!-- Hidden File Inputs for Direct Original Photo Selection (if browser file:// CORS restricts auto-load) -->
+    <input type="file" id="input-cover-photo" accept="image/*" class="hidden">
+    <input type="file" id="input-inside-photo" accept="image/*" class="hidden">
+
+    <!-- Compact Original Photo Loader Modal (Shown only if browser blocks local file:// auto-loading) -->
+    <div id="photo-picker-modal" class="hidden fixed inset-0 z-40 bg-slate-900/35 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="glass-panel rounded-3xl p-6 max-w-sm w-full shadow-2xl border border-white">
+            <div class="flex items-center justify-between mb-3">
+                <h2 class="text-base font-semibold text-slate-800">Load Your Original Photos</h2>
+                <button id="btn-close-modal" class="text-slate-400 hover:text-slate-600 p-1 cursor-pointer">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+                    </svg>
+                </button>
+            </div>
+            <p class="text-xs text-slate-500 mb-4 leading-relaxed">
+                Select your unmodified original images directly so they appear with zero alterations:
+            </p>
+            <div class="space-y-2.5">
+                <button id="btn-pick-cover" class="w-full glass-btn rounded-2xl px-4 py-3 text-left flex items-center justify-between cursor-pointer">
+                    <div>
+                        <div class="text-xs font-semibold text-slate-800">1. Front Cover Photo</div>
+                        <div id="cover-file-status" class="text-[11px] text-slate-500">Original Flower Photo (花.jpg)</div>
+                    </div>
+                    <span class="text-xs font-medium text-rose-500">Choose File</span>
+                </button>
+                <button id="btn-pick-inside" class="w-full glass-btn rounded-2xl px-4 py-3 text-left flex items-center justify-between cursor-pointer">
+                    <div>
+                        <div class="text-xs font-semibold text-slate-800">2. Inside Background Photo</div>
+                        <div id="inside-file-status" class="text-[11px] text-slate-500">Original Cake Photo (蛋糕1.jpg)</div>
+                    </div>
+                    <span class="text-xs font-medium text-rose-500">Choose File</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Custom Toast / Notification Banner -->
+    <div id="toast-banner" class="fixed top-20 left-1/2 -translate-x-1/2 z-30 pointer-events-none opacity-0 transition-all duration-300 transform -translate-y-2">
+        <div class="glass-panel rounded-full px-4 py-2 text-xs font-medium text-slate-700 shadow-lg flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-rose-400"></span>
+            <span id="toast-message">Notification</span>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * ============================================================================
+         * 1. APPLICATION STATE & CARD DIMENSIONS
+         * ============================================================================
+         */
+        const CARD_CONFIG = {
+            width: 3.2,
+            height: 4.0,
+            thickness: 0.04,
+            openAngleRad: -Math.PI * 0.68 // Upward top-hinge flip (~122 degrees)
+        };
+
+        const AppState = {
+            isOpen: false,
+            currentOpenAngle: 0,
+            targetOpenAngle: 0,
+            isCameraRunning: false,
+            lastGestureTriggerTime: 0
+        };
+
+        /**
+         * ============================================================================
+         * 2. DIRECT ORIGINAL PHOTO LOADER (UNMODIFIED, ZERO RE-DRAWING OR FILTERS)
+         * ============================================================================
+         */
+        let frontCoverMaterial = null;
+        let insideBgMaterial = null;
+
+        function configureRawPhotoTexture(tex) {
+            tex.encoding = THREE.sRGBEncoding;
+            tex.minFilter = THREE.LinearFilter;
+            tex.magFilter = THREE.LinearFilter;
+            tex.generateMipmaps = false;
+            tex.needsUpdate = true;
+            return tex;
+        }
+
+        function createCleanBlankPaperTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 64;
+            canvas.height = 64;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, 64, 64);
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.encoding = THREE.sRGBEncoding;
+            return tex;
+        }
+
+        function applyOriginalImageFile(file, target) {
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const img = new Image();
+                img.onload = () => {
+                    const tex = configureRawPhotoTexture(new THREE.Texture(img));
+                    if (target === 'cover' && frontCoverMaterial) {
+                        frontCoverMaterial.map = tex;
+                        frontCoverMaterial.needsUpdate = true;
+                        document.getElementById('cover-file-status').textContent = `Loaded: ${file.name}`;
+                        showToast(`Cover photo loaded: ${file.name}`);
+                    } else if (target === 'inside' && insideBgMaterial) {
+                        insideBgMaterial.map = tex;
+                        insideBgMaterial.needsUpdate = true;
+                        document.getElementById('inside-file-status').textContent = `Loaded: ${file.name}`;
+                        showToast(`Inside photo loaded: ${file.name}`);
+                    }
+                };
+                img.src = e.target.result;
+            };
+            reader.readAsDataURL(file);
+        }
+
+        /**
+         * Loads the user's exact original uploaded files ('花.jpg' & '蛋糕1.jpg') unmodified.
+         * If opened directly via file:// where browser security blocks relative paths,
+         * opens the clean file picker so the user can pick their original files directly.
+         */
+        function loadCardTextures(onComplete) {
+            const loader = new THREE.TextureLoader();
+            let coverTex = null;
+            let insideTex = null;
+            let loadedCount = 0;
+            let anyBlocked = false;
+
+            const checkDone = () => {
+                loadedCount++;
+                if (loadedCount === 2) {
+                    onComplete(coverTex, insideTex, anyBlocked);
+                }
+            };
+
+            // 1. Exact Original Cover Photo: 花.jpg
+            loader.load(
+                './花.jpg',
+                (tex) => {
+                    coverTex = configureRawPhotoTexture(tex);
+                    checkDone();
+                },
+                undefined,
+                () => {
+                    anyBlocked = true;
+                    coverTex = createCleanBlankPaperTexture();
+                    checkDone();
+                }
+            );
+
+            // 2. Exact Original Inside Background Photo: 蛋糕1.jpg
+            loader.load(
+                './蛋糕1.jpg',
+                (tex) => {
+                    insideTex = configureRawPhotoTexture(tex);
+                    checkDone();
+                },
+                undefined,
+                () => {
+                    anyBlocked = true;
+                    insideTex = createCleanBlankPaperTexture();
+                    checkDone();
+                }
+            );
+        }
+
+        /**
+         * ============================================================================
+         * 3. TRANSPARENT BLACK TEXT OVERLAY TEXTURE FOR INSIDE OF CARD
+         *    100% transparent background so '蛋糕1.jpg' is completely untouched
+         * ============================================================================
+         */
+        function createTransparentGreetingTextTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 1536;
+            canvas.height = 1920;
+            const ctx = canvas.getContext('2d');
+
+            // Strictly 100% transparent background
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+
+            // 1. Title: "Dear mama, Happy Birthday!" in pure black font
+            ctx.save();
+            ctx.font = '700 84px "Playfair Display", Georgia, serif';
+            ctx.fillStyle = '#000000';
+            ctx.fillText('Dear mama,', canvas.width / 2, 220);
+            ctx.fillText('Happy Birthday!', canvas.width / 2, 325);
+            ctx.restore();
+
+            // 2. Blessing: "希望新的一年我们继续做好朋友：）" in pure black font
+            ctx.save();
+            ctx.font = '600 62px "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", sans-serif';
+            ctx.fillStyle = '#000000';
+            ctx.fillText('希望新的一年我们继续做好朋友：）', canvas.width / 2, 1690);
+            ctx.restore();
+
+            const texture = new THREE.CanvasTexture(canvas);
+            texture.needsUpdate = true;
+            return texture;
+        }
+
+        /**
+         * Subtle inner-lid decorative texture (soft pastel pink-cream with subtle gold frame)
+         */
+        function createInnerLidTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 1024;
+            canvas.height = 1280;
+            const ctx = canvas.getContext('2d');
+
+            const grad = ctx.createLinearGradient(0, 0, 1024, 1280);
+            grad.addColorStop(0, '#fff7fa');
+            grad.addColorStop(0.5, '#fffcfd');
+            grad.addColorStop(1, '#f4f9ff');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, 1024, 1280);
+
+            // Delicate gold border
+            ctx.strokeStyle = 'rgba(217, 179, 130, 0.55)';
+            ctx.lineWidth = 8;
+            ctx.strokeRect(56, 56, 1024 - 112, 1280 - 112);
+
+            // Subtle English watermark quote on inside top flap
+            ctx.textAlign = 'center';
+            ctx.fillStyle = 'rgba(100, 116, 139, 0.55)';
+            ctx.font = 'italic 44px "Playfair Display", Georgia, serif';
+            ctx.fillText('Wishing you endless joy & love', 512, 620);
+
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.encoding = THREE.sRGBEncoding;
+            return tex;
+        }
+
+        /**
+         * ============================================================================
+         * 4. WEB AUDIO API SYNTHESIZER ("Happy Birthday To You" Music Box)
+         * ============================================================================
+         */
+        class BirthdayMusicPlayer {
+            constructor() {
+                this.ctx = null;
+                this.isPlaying = false;
+                this.timerId = null;
+                this.noteIndex = 0;
+
+                // Full "Happy Birthday To You" melody in F Major (frequency in Hz, duration in beats)
+                const N = {
+                    C4: 261.63, D4: 293.66, E4: 329.63, F4: 349.23,
+                    G4: 392.00, A4: 440.00, Bb4: 466.16, C5: 523.25,
+                    D5: 587.33, E5: 659.25, F5: 698.46
+                };
+
+                this.melody = [
+                    // "Hap-py Birth-day to you"
+                    { f: N.C4, d: 0.75, chord: [N.F4, N.A4] },
+                    { f: N.C4, d: 0.25 },
+                    { f: N.D4, d: 1.0,  chord: [N.F4, N.A4] },
+                    { f: N.C4, d: 1.0 },
+                    { f: N.F4, d: 1.0,  chord: [N.C4, N.A4] },
+                    { f: N.E4, d: 2.0,  chord: [N.C4, N.G4] },
+
+                    // "Hap-py Birth-day to you"
+                    { f: N.C4, d: 0.75 },
+                    { f: N.C4, d: 0.25 },
+                    { f: N.D4, d: 1.0,  chord: [N.C4, N.G4] },
+                    { f: N.C4, d: 1.0 },
+                    { f: N.G4, d: 1.0,  chord: [N.C4, N.E4] },
+                    { f: N.F4, d: 2.0,  chord: [N.C4, N.A4] },
+
+                    // "Hap-py Birth-day dear Ma-ma"
+                    { f: N.C4, d: 0.75 },
+                    { f: N.C4, d: 0.25 },
+                    { f: N.C5, d: 1.0,  chord: [N.F4, N.A4] },
+                    { f: N.A4, d: 1.0 },
+                    { f: N.F4, d: 1.0,  chord: [N.D4, N.Bb4] },
+                    { f: N.E4, d: 1.0 },
+                    { f: N.D4, d: 2.0,  chord: [N.D4, N.Bb4] },
+
+                    // "Hap-py Birth-day to you"
+                    { f: N.Bb4, d: 0.75 },
+                    { f: N.Bb4, d: 0.25 },
+                    { f: N.A4,  d: 1.0, chord: [N.C4, N.F4] },
+                    { f: N.F4,  d: 1.0 },
+                    { f: N.G4,  d: 1.0, chord: [N.C4, N.E4] },
+                    { f: N.F4,  d: 2.5, chord: [N.C4, N.F4, N.A4] }
+                ];
+            }
+
+            initAudio() {
+                if (!this.ctx) {
+                    const AudioContext = window.AudioContext || window.webkitAudioContext;
+                    this.ctx = new AudioContext();
+                }
+                if (this.ctx.state === 'suspended') {
+                    this.ctx.resume();
+                }
+            }
+
+            playBellTone(freq, durationSec, volume = 0.16) {
+                if (!this.ctx || !this.isPlaying) return;
+                const now = this.ctx.currentTime;
+
+                // Main sine bell + soft triangle overtone for warm music-box timbre
+                const osc1 = this.ctx.createOscillator();
+                const osc2 = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+
+                osc1.type = 'sine';
+                osc1.frequency.setValueAtTime(freq, now);
+
+                osc2.type = 'triangle';
+                osc2.frequency.setValueAtTime(freq * 2, now);
+
+                const subGain = this.ctx.createGain();
+                subGain.gain.setValueAtTime(0.18, now);
+
+                gain.gain.setValueAtTime(0.0001, now);
+                gain.gain.exponentialRampToValueAtTime(volume, now + 0.025);
+                gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec + 0.65);
+
+                osc1.connect(gain);
+                osc2.connect(subGain);
+                subGain.connect(gain);
+                gain.connect(this.ctx.destination);
+
+                osc1.start(now);
+                osc2.start(now);
+                osc1.stop(now + durationSec + 0.7);
+                osc2.stop(now + durationSec + 0.7);
+            }
+
+            scheduleNext() {
+                if (!this.isPlaying) return;
+
+                const step = this.melody[this.noteIndex];
+                const beatMs = 460; // ~130 BPM gentle waltz tempo
+                const durSec = (step.d * beatMs) / 1000;
+
+                this.playBellTone(step.f, durSec, 0.18);
+                if (step.chord) {
+                    step.chord.forEach(cf => this.playBellTone(cf * 0.5, durSec * 1.3, 0.055));
+                }
+
+                this.noteIndex = (this.noteIndex + 1) % this.melody.length;
+                const pauseAfterPhrase = this.noteIndex === 0 ? 900 : 0;
+
+                this.timerId = setTimeout(() => {
+                    this.scheduleNext();
+                }, step.d * beatMs + pauseAfterPhrase);
+            }
+
+            start(restart = false) {
+                this.initAudio();
+                if (restart) {
+                    this.stop();
+                    this.noteIndex = 0;
+                }
+                if (this.isPlaying) return;
+                this.isPlaying = true;
+                updateMusicUI(true);
+                this.scheduleNext();
+            }
+
+            stop() {
+                this.isPlaying = false;
+                if (this.timerId) {
+                    clearTimeout(this.timerId);
+                    this.timerId = null;
+                }
+                updateMusicUI(false);
+            }
+
+            toggle() {
+                if (this.isPlaying) {
+                    this.stop();
+                } else {
+                    this.start(false);
+                }
+            }
+        }
+
+        const musicPlayer = new BirthdayMusicPlayer();
+
+        /**
+         * ============================================================================
+         * 5. THREE.JS 3D SCENE, UPWARD-OPENING BIRTHDAY CARD & PARTY ELEMENTS
+         * ============================================================================
+         */
+        let scene, camera, renderer, controls;
+        let cardRootGroup, topCoverPivot, baseBoardGroup;
+        let partyBalloons = [];
+        let heartConfettiParticles = [];
+        let heartGeometry, ribbonGeometry;
+        const clock = new THREE.Clock();
+
+        function create3DHeartGeometry() {
+            const x = 0, y = 0;
+            const heartShape = new THREE.Shape();
+            heartShape.moveTo(x + 0.25, y + 0.25);
+            heartShape.bezierCurveTo(x + 0.25, y + 0.25, x + 0.20, y, x, y);
+            heartShape.bezierCurveTo(x - 0.30, y, x - 0.30, y + 0.35, x - 0.30, y + 0.35);
+            heartShape.bezierCurveTo(x - 0.30, y + 0.55, x - 0.10, y + 0.77, x + 0.25, y + 0.95);
+            heartShape.bezierCurveTo(x + 0.60, y + 0.77, x + 0.80, y + 0.55, x + 0.80, y + 0.35);
+            heartShape.bezierCurveTo(x + 0.80, y + 0.35, x + 0.80, y, x + 0.50, y);
+            heartShape.bezierCurveTo(x + 0.35, y, x + 0.25, y + 0.25, x + 0.25, y + 0.25);
+
+            const extrudeSettings = {
+                depth: 0.12,
+                bevelEnabled: true,
+                bevelSegments: 2,
+                steps: 1,
+                bevelSize: 0.04,
+                bevelThickness: 0.04
+            };
+            const geo = new THREE.ExtrudeGeometry(heartShape, extrudeSettings);
+            geo.center();
+            geo.rotateZ(Math.PI); // Upright heart orientation
+            return geo;
+        }
+
+        function initThreeScene(coverTex, insideTex) {
+            const container = document.getElementById('canvas-container');
+
+            // Scene
+            scene = new THREE.Scene();
+
+            // Camera (Positioned slightly elevated to showcase both cover and upward opening)
+            camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 100);
+            camera.position.set(0, 1.4, 7.6);
+            // WebGL Renderer (NoToneMapping preserves exact original photo colors without tinting)
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            renderer.outputEncoding = THREE.sRGBEncoding;
+            renderer.toneMapping = THREE.NoToneMapping;
+            container.appendChild(renderer.domElement);
+
+            // OrbitControls for smooth 360 mouse drag rotation
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.06;
+            controls.minDistance = 4.2;
+            controls.maxDistance = 14;
+            controls.target.set(0, 0.2, 0);
+
+            // Neutral balanced lighting so original photos display true to source
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.95);
+            scene.add(ambientLight);
+
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.22);
+            dirLight.position.set(4, 8, 6);
+            dirLight.castShadow = true;
+            dirLight.shadow.mapSize.width = 1024;
+            dirLight.shadow.mapSize.height = 1024;
+            dirLight.shadow.camera.near = 1;
+            dirLight.shadow.camera.far = 20;
+            scene.add(dirLight);
+
+            // Geometries for particle bursts
+            heartGeometry = create3DHeartGeometry();
+            ribbonGeometry = new THREE.PlaneGeometry(0.16, 0.42);
+
+            // Card dimensions & shared paper edge material
+            const { width, height, thickness } = CARD_CONFIG;
+            const cardEdgeMat = new THREE.MeshStandardMaterial({
+                color: 0xf8fafc,
+                roughness: 0.7
+            });
+
+            // Root group for the entire 3D card
+            cardRootGroup = new THREE.Group();
+            cardRootGroup.position.set(0, -0.1, 0);
+            scene.add(cardRootGroup);
+
+            // --- A. BASE BOARD (Inside Background: 蛋糕1.jpg + Transparent Black Text) ---
+            baseBoardGroup = new THREE.Group();
+            cardRootGroup.add(baseBoardGroup);
+
+            // Inside background material using user's exact 2nd photo (蛋糕1.jpg) unmodified
+            insideBgMaterial = new THREE.MeshBasicMaterial({
+                map: insideTex
+            });
+
+            // Back exterior material
+            const backCoverMat = new THREE.MeshStandardMaterial({
+                color: 0xf4eff6,
+                roughness: 0.65
+            });
+
+            // Box materials order: +X, -X, +Y, -Y, +Z (Front/Inside face), -Z (Back face)
+            const baseMaterials = [
+                cardEdgeMat,
+                cardEdgeMat,
+                cardEdgeMat,
+                cardEdgeMat,
+                insideBgMaterial,
+                backCoverMat
+            ];
+
+            const baseGeo = new THREE.BoxGeometry(width, height, thickness);
+            const baseMesh = new THREE.Mesh(baseGeo, baseMaterials);
+            baseMesh.receiveShadow = true;
+            baseMesh.castShadow = true;
+            baseBoardGroup.add(baseMesh);
+
+            // Transparent Black Text Layer floating just above 蛋糕1.jpg
+            const greetingTextTex = createTransparentGreetingTextTexture();
+            const textOverlayMat = new THREE.MeshBasicMaterial({
+                map: greetingTextTex,
+                transparent: true,
+                depthWrite: false,
+                alphaTest: 0.01
+            });
+            const textOverlayPlane = new THREE.Mesh(
+                new THREE.PlaneGeometry(width * 0.96, height * 0.96),
+                textOverlayMat
+            );
+            textOverlayPlane.position.z = thickness / 2 + 0.005;
+            baseBoardGroup.add(textOverlayPlane);
+
+            // --- B. TOP-HINGED FLIPPING COVER (Pivots upward around the TOP edge!) ---
+            // Place pivot group exactly at the top hinge edge: y = +height/2, z = +thickness
+            topCoverPivot = new THREE.Group();
+            topCoverPivot.position.set(0, height / 2, thickness);
+            cardRootGroup.add(topCoverPivot);
+
+            // Cover front material using user's exact 1st photo (花.jpg) unmodified
+            frontCoverMaterial = new THREE.MeshBasicMaterial({
+                map: coverTex
+            });
+
+            // Inner lid material (visible when cover flips upward)
+            const innerLidMat = new THREE.MeshStandardMaterial({
+                map: createInnerLidTexture(),
+                roughness: 0.6
+            });
+
+            const coverMaterials = [
+                cardEdgeMat,
+                cardEdgeMat,
+                cardEdgeMat,
+                cardEdgeMat,
+                frontCoverMaterial, // +Z: Exact original front cover photo (花.jpg)
+                innerLidMat         // -Z: Inside of the upper flap
+            ];
+
+            const coverGeo = new THREE.BoxGeometry(width, height, thickness);
+            const coverMesh = new THREE.Mesh(coverGeo, coverMaterials);
+            // Offset mesh downward by -height/2 relative to the top hinge pivot
+            coverMesh.position.set(0, -height / 2, 0);
+            coverMesh.castShadow = true;
+            coverMesh.receiveShadow = true;
+            topCoverPivot.add(coverMesh);
+
+            // Soft contact shadow underneath the card on an invisible ground plane
+            const shadowPlaneGeo = new THREE.PlaneGeometry(14, 14);
+            const shadowPlaneMat = new THREE.ShadowMaterial({ opacity: 0.12 });
+            const shadowPlane = new THREE.Mesh(shadowPlaneGeo, shadowPlaneMat);
+            shadowPlane.rotation.x = -Math.PI / 2;
+            shadowPlane.position.y = -2.35;
+            shadowPlane.receiveShadow = true;
+            scene.add(shadowPlane);
+
+            buildPartyDecorations();
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        function buildPartyDecorations() {
+            // Subtle floating pastel 3D balloons framing the background (never blocking the card)
+            const balloonColors = [0xf9a8d4, 0x93c5fd, 0xfde047, 0xc4b5fd, 0xfda4af];
+            const balloonPositions = [
+                { x: -3.2, y: 1.5, z: -1.4, scale: 0.42 },
+                { x: -2.7, y: 0.8, z: -1.8, scale: 0.34 },
+                { x:  3.2, y: 1.6, z: -1.3, scale: 0.44 },
+                { x:  2.8, y: 0.7, z: -1.7, scale: 0.32 },
+                { x: -3.5, y: -0.6, z: -1.5, scale: 0.35 },
+                { x:  3.5, y: -0.5, z: -1.5, scale: 0.36 }
+            ];
+
+            const sphereGeo = new THREE.SphereGeometry(0.65, 24, 24);
+            sphereGeo.scale(1, 1.18, 1);
+
+            balloonPositions.forEach((pos, idx) => {
+                const group = new THREE.Group();
+                const mat = new THREE.MeshStandardMaterial({
+                    color: balloonColors[idx % balloonColors.length],
+                    roughness: 0.25,
+                    metalness: 0.1
+                });
+                const balloon = new THREE.Mesh(sphereGeo, mat);
+                group.add(balloon);
+
+                // Thin string
+                const lineGeo = new THREE.BufferGeometry().setFromPoints([
+                    new THREE.Vector3(0, -0.75, 0),
+                    new THREE.Vector3(0, -2.2, 0)
+                ]);
+                const lineMat = new THREE.LineBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.45 });
+                const stringLine = new THREE.Line(lineGeo, lineMat);
+                group.add(stringLine);
+
+                group.position.set(pos.x, pos.y, pos.z);
+                group.scale.setScalar(pos.scale);
+                scene.add(group);
+
+                partyBalloons.push({
+                    mesh: group,
+                    baseY: pos.y,
+                    phase: idx * 1.15
+                });
+            });
+        }
+
+        /**
+         * ============================================================================
+         * 6. COLORFUL 3D HEARTS & CONFETTI RIBBONS BURST EFFECT
+         * ============================================================================
+         */
+        function triggerHeartAndRibbonBurst(count = 75) {
+            if (!scene || !heartGeometry) return;
+
+            const palette = [
+                0xff4d6d, // Vibrant Rose Red
+                0xff758f, // Warm Pink
+                0xfbbf24, // Sunny Gold
+                0x38bdf8, // Sky Blue
+                0xa78bfa, // Lavender Purple
+                0x34d399, // Mint Green
+                0xfb7185  // Coral
+            ];
+
+            for (let i = 0; i < count; i++) {
+                const isHeart = i % 2 === 0;
+                const color = palette[Math.floor(Math.random() * palette.length)];
+
+                const mat = new THREE.MeshStandardMaterial({
+                    color: color,
+                    roughness: 0.35,
+                    metalness: 0.15,
+                    side: THREE.DoubleSide
+                });
+
+                const mesh = new THREE.Mesh(isHeart ? heartGeometry : ribbonGeometry, mat);
+                const scale = isHeart ? (0.14 + Math.random() * 0.16) : (0.65 + Math.random() * 0.65);
+                mesh.scale.setScalar(scale);
+
+                // Spawn from the center of the opening card
+                mesh.position.set(
+                    (Math.random() - 0.5) * 1.8,
+                    (Math.random() - 0.5) * 1.4,
+                    0.35 + Math.random() * 0.4
+                );
+
+                // Burst outward and upward toward viewer and sides
+                const angle = Math.random() * Math.PI * 2;
+                const speed = 1.6 + Math.random() * 3.4;
+
+                const velocity = new THREE.Vector3(
+                    Math.cos(angle) * speed * 1.1,
+                    1.8 + Math.random() * 3.2,
+                    1.2 + Math.random() * 2.8
+                );
+
+                const rotSpeed = new THREE.Vector3(
+                    (Math.random() - 0.5) * 8,
+                    (Math.random() - 0.5) * 8,
+                    (Math.random() - 0.5) * 8
+                );
+
+                scene.add(mesh);
+                heartConfettiParticles.push({
+                    mesh,
+                    velocity,
+                    rotSpeed,
+                    life: 1.0,
+                    decay: 0.18 + Math.random() * 0.14,
+                    wobbleOffset: Math.random() * Math.PI * 2
+                });
+            }
+        }
+
+        function updateParticles(dt, elapsed) {
+            for (let i = heartConfettiParticles.length - 1; i >= 0; i--) {
+                const p = heartConfettiParticles[i];
+                p.life -= p.decay * dt;
+
+                if (p.life <= 0) {
+                    scene.remove(p.mesh);
+                    p.mesh.material.dispose();
+                    heartConfettiParticles.splice(i, 1);
+                    continue;
+                }
+
+                // Air drag + gentle gravity + fluttering sway
+                p.velocity.y -= 2.4 * dt; // Soft floaty gravity
+                p.velocity.x *= (1 - 0.8 * dt);
+                p.velocity.z *= (1 - 0.8 * dt);
+
+                p.mesh.position.addScaledVector(p.velocity, dt);
+                p.mesh.position.x += Math.sin(elapsed * 4 + p.wobbleOffset) * 0.45 * dt;
+
+                p.mesh.rotation.x += p.rotSpeed.x * dt;
+                p.mesh.rotation.y += p.rotSpeed.y * dt;
+                p.mesh.rotation.z += p.rotSpeed.z * dt;
+
+                // Smoothly shrink near end of life
+                if (p.life < 0.25) {
+                    p.mesh.scale.multiplyScalar(0.95);
+                }
+            }
+        }
+
+        /**
+         * ============================================================================
+         * 7. CARD STATE TRANSITION CONTROLLER (OPEN / CLOSE)
+         * ============================================================================
+         */
+        function setCardOpenState(shouldOpen) {
+            if (AppState.isOpen === shouldOpen) return;
+
+            AppState.isOpen = shouldOpen;
+            AppState.targetOpenAngle = shouldOpen ? CARD_CONFIG.openAngleRad : 0;
+
+            const btnCardLabel = document.getElementById('btn-card-label');
+            const btnToggleCard = document.getElementById('btn-toggle-card');
+
+            if (shouldOpen) {
+                btnCardLabel.textContent = 'Close Card';
+                btnToggleCard.classList.remove('active');
+
+                // Burst colorful 3D hearts & ribbons + play Happy Birthday melody
+                triggerHeartAndRibbonBurst(85);
+                musicPlayer.start(true);
+                showToast('Card Opened · Happy Birthday!');
+            } else {
+                btnCardLabel.textContent = 'Open Card';
+                btnToggleCard.classList.add('active');
+
+                // Smoothly pause melody when folded
+                musicPlayer.stop();
+                showToast('Card Closed');
+            }
+        }
+
+        /**
+         * ============================================================================
+         * 8. MEDIAPIPE HANDS GESTURE RECOGNITION (OPEN PALM vs CLOSED FIST)
+         * ============================================================================
+         */
+        let mpHands = null;
+        let mpCamera = null;
+        const videoElement = document.getElementById('input-video');
+        const webcamCanvas = document.getElementById('webcam-canvas');
+        const webcamCtx = webcamCanvas.getContext('2d');
+
+        /**
+         * Classifies whether a detected hand is Open (5 fingers extended) or Closed (fist/folded)
+         */
+        function classifyHandGesture(landmarks) {
+            const wrist = landmarks[0];
+
+            // Helper: 2D Euclidean distance
+            const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+            // Check the 4 main fingers: Index(8), Middle(12), Ring(16), Pinky(20)
+            // Compare tip-to-wrist distance vs PIP-joint-to-wrist distance
+            const fingerPairs = [
+                { tip: 8,  pip: 6  }, // Index
+                { tip: 12, pip: 10 }, // Middle
+                { tip: 16, pip: 14 }, // Ring
+                { tip: 20, pip: 18 }  // Pinky
+            ];
+
+            let extendedFingers = 0;
+            fingerPairs.forEach(({ tip, pip }) => {
+                const tipDist = dist(landmarks[tip], wrist);
+                const pipDist = dist(landmarks[pip], wrist);
+                if (tipDist > pipDist * 1.15) {
+                    extendedFingers++;
+                }
+            });
+
+            // Thumb check: compare Thumb Tip(4) to Pinky MCP(17) vs Thumb IP(3) to Pinky MCP(17)
+            const thumbExtended = dist(landmarks[4], landmarks[17]) > dist(landmarks[3], landmarks[17]) * 1.12;
+            if (thumbExtended) extendedFingers++;
+
+            if (extendedFingers >= 4) {
+                return 'Open';
+            } else if (extendedFingers <= 1) {
+                return 'Closed';
+            }
+            return 'Neutral';
+        }
+
+        function onHandResults(results) {
+            webcamCanvas.width = videoElement.videoWidth || 320;
+            webcamCanvas.height = videoElement.videoHeight || 240;
+
+            webcamCtx.save();
+            webcamCtx.clearRect(0, 0, webcamCanvas.width, webcamCanvas.height);
+            webcamCtx.drawImage(results.image, 0, 0, webcamCanvas.width, webcamCanvas.height);
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+
+                // Draw sleek hand skeleton overlay
+                drawConnectors(webcamCtx, landmarks, HAND_CONNECTIONS, { color: '#f472b6', lineWidth: 2.5 });
+                drawLandmarks(webcamCtx, landmarks, { color: '#ffffff', lineWidth: 1, radius: 2.5 });
+
+                const gesture = classifyHandGesture(landmarks);
+                const now = performance.now();
+
+                if (gesture === 'Open') {
+                    updateGestureBadge('Open', 'bg-emerald-400');
+                    if (!AppState.isOpen && now - AppState.lastGestureTriggerTime > 650) {
+                        AppState.lastGestureTriggerTime = now;
+                        setCardOpenState(true);
+                    }
+                } else if (gesture === 'Closed') {
+                    updateGestureBadge('Closed', 'bg-rose-400');
+                    if (AppState.isOpen && now - AppState.lastGestureTriggerTime > 650) {
+                        AppState.lastGestureTriggerTime = now;
+                        setCardOpenState(false);
+                    }
+                } else {
+                    updateGestureBadge('Detected', 'bg-amber-400');
+                }
+            } else {
+                updateGestureBadge('Not Detected', 'bg-slate-400');
+            }
+
+            webcamCtx.restore();
+        }
+
+        async function startHandTracking() {
+            if (AppState.isCameraRunning) return;
+
+            const placeholder = document.getElementById('camera-placeholder');
+            const loading = document.getElementById('camera-loading');
+            const toggleBtn = document.getElementById('btn-toggle-cam');
+
+            placeholder.classList.add('hidden');
+            loading.classList.remove('hidden');
+
+            try {
+                if (!mpHands) {
+                    mpHands = new Hands({
+                        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+                    });
+
+                    mpHands.setOptions({
+                        maxNumHands: 1,
+                        modelComplexity: 1,
+                        minDetectionConfidence: 0.65,
+                        minTrackingConfidence: 0.6
+                    });
+
+                    mpHands.onResults(onHandResults);
+                }
+
+                mpCamera = new Camera(videoElement, {
+                    onFrame: async () => {
+                        if (AppState.isCameraRunning && mpHands) {
+                            await mpHands.send({ image: videoElement });
+                        }
+                    },
+                    width: 320,
+                    height: 240
+                });
+
+                await mpCamera.start();
+                AppState.isCameraRunning = true;
+                loading.classList.add('hidden');
+                toggleBtn.textContent = 'Disable';
+                updateGestureBadge('Scanning...', 'bg-sky-400');
+                showToast('Camera Active · Open palm to open card');
+            } catch (err) {
+                console.warn('Camera access unavailable:', err);
+                loading.classList.add('hidden');
+                placeholder.classList.remove('hidden');
+                updateGestureBadge('Camera Unavailable', 'bg-slate-400');
+                showToast('Camera unavailable · Use bottom button to open');
+            }
+        }
+
+        function stopHandTracking() {
+            AppState.isCameraRunning = false;
+            if (mpCamera && videoElement.srcObject) {
+                const tracks = videoElement.srcObject.getTracks();
+                tracks.forEach(t => t.stop());
+                videoElement.srcObject = null;
+            }
+            webcamCtx.clearRect(0, 0, webcamCanvas.width, webcamCanvas.height);
+            document.getElementById('camera-placeholder').classList.remove('hidden');
+            document.getElementById('btn-toggle-cam').textContent = 'Enable';
+            updateGestureBadge('Standby', 'bg-slate-400');
+        }
+
+        /**
+         * ============================================================================
+         * 9. UI HELPERS & EVENT LISTENERS
+         * ============================================================================
+         */
+        function updateGestureBadge(label, dotColorClass) {
+            const textEl = document.getElementById('gesture-text');
+            const dotEl = document.getElementById('status-dot');
+            textEl.textContent = `Hand: ${label}`;
+            dotEl.className = `relative w-2.5 h-2.5 rounded-full ${dotColorClass} ${label === 'Open' ? 'status-dot-pulse' : ''}`;
+        }
+
+        function updateMusicUI(playing) {
+            const onIcon = document.getElementById('icon-sound-on');
+            const offIcon = document.getElementById('icon-sound-off');
+            const label = document.getElementById('music-label');
+
+            if (playing) {
+                onIcon.classList.remove('hidden');
+                offIcon.classList.add('hidden');
+                label.textContent = 'Music On';
+            } else {
+                onIcon.classList.add('hidden');
+                offIcon.classList.remove('hidden');
+                label.textContent = 'Music Off';
+            }
+        }
+
+        let toastTimeout = null;
+        function showToast(msg) {
+            const banner = document.getElementById('toast-banner');
+            const msgEl = document.getElementById('toast-message');
+            msgEl.textContent = msg;
+
+            banner.classList.remove('opacity-0', '-translate-y-2');
+            banner.classList.add('opacity-100', 'translate-y-0');
+
+            if (toastTimeout) clearTimeout(toastTimeout);
+            toastTimeout = setTimeout(() => {
+                banner.classList.remove('opacity-100', 'translate-y-0');
+                banner.classList.add('opacity-0', '-translate-y-2');
+            }, 2600);
+        }
+
+        function onWindowResize() {
+            if (!camera || !renderer) return;
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // Bind Interactive Buttons
+        document.getElementById('btn-toggle-card').addEventListener('click', () => {
+            setCardOpenState(!AppState.isOpen);
+        });
+
+        document.getElementById('btn-burst-hearts').addEventListener('click', () => {
+            triggerHeartAndRibbonBurst(70);
+            if (!musicPlayer.isPlaying) {
+                musicPlayer.start(false);
+            }
+        });
+
+        document.getElementById('btn-music').addEventListener('click', () => {
+            musicPlayer.toggle();
+        });
+
+        document.getElementById('btn-toggle-cam').addEventListener('click', () => {
+            if (AppState.isCameraRunning) {
+                stopHandTracking();
+            } else {
+                startHandTracking();
+            }
+        });
+
+        document.getElementById('btn-reset-view').addEventListener('click', () => {
+            if (camera && controls) {
+                camera.position.set(0, 1.4, 7.6);
+                controls.target.set(0, 0.2, 0);
+                controls.update();
+                showToast('View Reset');
+            }
+        });
+
+        // Photo Picker Modal & File Inputs for Direct Original Photo Selection
+        const photoModal = document.getElementById('photo-picker-modal');
+        const inputCover = document.getElementById('input-cover-photo');
+        const inputInside = document.getElementById('input-inside-photo');
+
+        document.getElementById('btn-select-photos').addEventListener('click', () => {
+            photoModal.classList.remove('hidden');
+        });
+
+        document.getElementById('btn-close-modal').addEventListener('click', () => {
+            photoModal.classList.add('hidden');
+        });
+
+        document.getElementById('btn-pick-cover').addEventListener('click', () => {
+            inputCover.click();
+        });
+
+        document.getElementById('btn-pick-inside').addEventListener('click', () => {
+            inputInside.click();
+        });
+
+        inputCover.addEventListener('change', (e) => {
+            if (e.target.files && e.target.files[0]) {
+                applyOriginalImageFile(e.target.files[0], 'cover');
+            }
+        });
+
+        inputInside.addEventListener('change', (e) => {
+            if (e.target.files && e.target.files[0]) {
+                applyOriginalImageFile(e.target.files[0], 'inside');
+            }
+        });
+
+        /**
+         * ============================================================================
+         * 10. MAIN RENDER & ANIMATION LOOP
+         * ============================================================================
+         */
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const dt = Math.min(clock.getDelta(), 0.05);
+            const elapsed = clock.getElapsedTime();
+
+            // 1. Smoothly interpolate the upward top-hinge card flip angle
+            if (topCoverPivot) {
+                AppState.currentOpenAngle += (AppState.targetOpenAngle - AppState.currentOpenAngle) * Math.min(1, dt * 6.5);
+                topCoverPivot.rotation.x = AppState.currentOpenAngle;
+            }
+
+            // 2. Gentle floating idle breath on the card
+            if (cardRootGroup) {
+                cardRootGroup.position.y = -0.1 + Math.sin(elapsed * 1.6) * 0.045;
+            }
+
+            // 3. Gentle sway on background party balloons
+            partyBalloons.forEach((b) => {
+                b.mesh.position.y = b.baseY + Math.sin(elapsed * 1.4 + b.phase) * 0.12;
+                b.mesh.rotation.z = Math.sin(elapsed * 1.1 + b.phase) * 0.06;
+            });
+
+            // 4. Update 3D heart & confetti ribbon particles
+            updateParticles(dt, elapsed);
+
+            // 5. Update OrbitControls & Render
+            if (controls) controls.update();
+            if (renderer && scene && camera) {
+                renderer.render(scene, camera);
+            }
+        }
+
+        // Initialize everything on window load
+        window.onload = function () {
+            loadCardTextures((coverTex, insideTex, anyBlocked) => {
+                initThreeScene(coverTex, insideTex);
+                animate();
+                if (anyBlocked) {
+                    document.getElementById('photo-picker-modal').classList.remove('hidden');
+                    showToast('Please select your original photos (花.jpg & 蛋糕1.jpg)');
+                }
+                // Automatically prompt/start MediaPipe Hands camera detection
+                startHandTracking();
+            });
+        };
+    </script>
+</body>
+</html>
